@@ -8,10 +8,17 @@ export interface RangeRow {
   end: string;
   /** Boşsa genel aralık kullanılır. */
   interval: string;
+  /** "Kare sayısı" modunda bu aralıktan alınacak kare sayısı. Boşsa genel değer. */
+  count: string;
 }
 
+/** Karelerin nasıl aralıklanacağı: her N saniyede bir ya da toplam N kare. */
+export type Spacing = 'interval' | 'count';
+
 export interface Settings {
+  spacing: Spacing;
   interval: string;
+  count: string;
   mode: 'all' | 'ranges';
   ranges: RangeRow[];
   format: Format;
@@ -30,6 +37,15 @@ export interface Frame {
   width: number;
   height: number;
   selected: boolean;
+  /** Netlik ölçüsü (Laplace varyansı). Bulanık kareleri ayıklamak için. */
+  sharpness: number;
+  /** 32×18 gri imza. Benzer kareleri ayıklamak için. */
+  sig: Uint8Array;
+}
+
+export interface Cull {
+  blurry: boolean;
+  similar: boolean;
 }
 
 export interface Job {
@@ -53,9 +69,13 @@ export interface VideoItem {
   duration: number;
   width: number;
   height: number;
+  /** Saniyedeki kare sayısı (önizlemede kare kare ilerlemek için). */
+  fps: number;
   /** Tarayıcının WebCodecs çözücüsü bu videoyu çözebiliyor mu? */
   nativeOk: boolean;
   settings: Settings;
+  /** Galerideki ayıklama seçenekleri: bulanık ve benzer kareleri gizle. */
+  cull: Cull;
   frames: Frame[];
   job: Job | null;
   lastError?: string;
@@ -67,6 +87,8 @@ export interface ExtractedFrame {
   thumb: Blob;
   width: number;
   height: number;
+  sharpness: number;
+  sig: Uint8Array;
 }
 
 export type FrameSink = (frame: ExtractedFrame, position: number) => Promise<void>;

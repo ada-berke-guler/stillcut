@@ -13,6 +13,7 @@ export interface WCInfo {
   duration: number;
   width: number;
   height: number;
+  fps: number;
 }
 
 interface Opened {
@@ -52,7 +53,9 @@ export async function probeWebCodecs(file: File): Promise<WCInfo | null> {
     // Bir kareyi gerçekten çözebildiğimizden emin ol.
     const sink = new CanvasSink(o.track, { width: 64 });
     if (!(await sink.getCanvas(o.firstVideo))) return null;
-    return { duration: end - o.offset, width, height };
+    const stats = await o.track.computePacketStats(120).catch(() => null);
+    const fps = stats && stats.averagePacketRate > 0 ? stats.averagePacketRate : 30;
+    return { duration: end - o.offset, width, height, fps };
   } catch {
     return null;
   } finally {
@@ -99,7 +102,7 @@ export async function extractWebCodecs(
       if (!wrapped) continue;
       const c = wrapped.canvas;
       const encoded: Promise<ExtractedFrame> = Promise.all([encodeCanvas(c, format), makeThumb(c, c.width, c.height)]).then(
-        ([blob, thumb]) => ({ time: times[index], blob, thumb, width: c.width, height: c.height }),
+        ([blob, th]) => ({ time: times[index], blob, thumb: th.blob, sharpness: th.sharpness, sig: th.sig, width: c.width, height: c.height }),
       );
       // Sıra korunarak teslim et.
       delivered = delivered.then(() => encoded).then((f) => (signal.aborted ? undefined : sink(f, index)));

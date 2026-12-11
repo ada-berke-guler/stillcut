@@ -1,19 +1,45 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import { REPO_URL } from './config';
 import { errorText, useI18n } from './i18n';
-import { extractFFmpeg, posterFFmpeg, probeFFmpeg } from './lib/ffmpeg';
 import { buildPlan, LARGE_JOB } from './lib/plan';
 import { canPreview } from './lib/preview';
 import { getStore, type FrameStore } from './lib/store';
 import { formatBytes, formatTime } from './lib/time';
-import { EXT, type Frame, type FrameSink, type Settings, type VideoItem } from './lib/types';
-import { extractWebCodecs, posterWebCodecs, probeWebCodecs } from './lib/webcodecs';
+import { EXT, type ExtractedFrame, type Frame, type FrameSink, type Settings, type VideoItem } from './lib/types';
 import DropZone, { AddVideoButton, videoFilesFrom } from './components/DropZone';
 import Gallery from './components/Gallery';
-import { IconClose, IconShield } from './components/Icons';
+import { IconClose, IconInstall, IconShield } from './components/Icons';
 import VideoPanel from './components/VideoPanel';
+import { useInstallPrompt } from './pwa';
 
 const uid = () => crypto.randomUUID();
+
+interface LaunchQueue {
+  setConsumer(fn: (params: { files?: FileSystemFileHandle[] }) => void): void;
+}
+
+// Çözücüler (Mediabunny, FFmpeg) ilk açılışta yüklenmez: sayfa daha hızlı açılır.
+// Tarayıcı boşta kalınca arka planda önceden indirilir, video bırakıldığında hazırdır.
+const loadWC = () => import('./lib/webcodecs');
+const loadFF = () => import('./lib/ffmpeg');
+
+function frameFrom(v: VideoItem, f: ExtractedFrame, index: number, storeKey: string): Frame {
+  const ext = EXT[v.settings.format];
+  return {
+    id: uid(),
+    index,
+    time: f.time,
+    fileName: `${v.folder}_${index}.${ext}`,
+    storeKey,
+    thumbUrl: URL.createObjectURL(f.thumb),
+    size: f.blob.size,
+    width: f.width,
+    height: f.height,
+    selected: false,
+    sharpness: f.sharpness,
+    sig: f.sig,
+  };
+}
 
 function baseName(fileName: string) {
   const noExt = fileName.replace(/\.[^.]+$/, '') || 'video';
@@ -22,9 +48,11 @@ function baseName(fileName: string) {
 
 function defaultSettings(duration: number): Settings {
   return {
+    spacing: 'interval',
     interval: '1',
+    count: '50',
     mode: 'all',
-    ranges: [{ id: uid(), start: '0:00', end: formatTime(Math.min(duration, 10)), interval: '' }],
+    ranges: [{ id: uid(), start: '0:00', end: formatTime(Math.min(duration, 10)), interval: '', count: '' }],
     format: 'png',
     engine: 'auto',
   };
@@ -39,9 +67,17 @@ export default function App() {
   const videosRef = useRef(videos);
   videosRef.current = videos;
   const aborts = useRef(new Map<string, AbortController>());
+  const install = useInstallPrompt();
 
   useEffect(() => {
     getStore().then(setStore);
+    const prefetch = () => void loadWC().catch(() => {});
+    if ('requestIdleCallback' in window) {
+      const h = requestIdleCallback(prefetch, { timeout: 4000 });
+      return () => cancelIdleCallback(h);
+    }
+    const h = setTimeout(prefetch, 1500);
+    return () => clearTimeout(h);
   }, []);
 
   const hasFrames = videos.some((v) => v.frames.length > 0);
@@ -75,8 +111,10 @@ export default function App() {
           duration: 0,
           width: 0,
           height: 0,
+          fps: 30,
           nativeOk: false,
           settings: defaultSettings(0),
+          cull: { blurry: false, similar: false },
           frames: [],
           job: null,
         };
@@ -87,7 +125,8 @@ export default function App() {
 
       for (const item of items) {
         (async () => {
-          const [playable, wc] = await Promise.all([canPreview(item.url!), probeWebCodecs(item.file)]);
+          const engine = await loadWC().catch(() => null);
+          const [playable, wc] = await Promise.all([canPreview(item.url!), engine ? engine.probeWebCodecs(item.file) : null]);
           if (!playable) {
             URL.revokeObjectURL(item.url!);
             update(item.id, (v) => ({ ...v, url: null }));
@@ -98,31 +137,34 @@ export default function App() {
               duration: wc.duration,
               width: wc.width,
               height: wc.height,
+              fps: wc.fps,
               nativeOk: true,
               status: 'ready',
               statusText: undefined,
               settings: defaultSettings(wc.duration),
             }));
             if (!playable) {
-              const poster = await posterWebCodecs(item.file, Math.min(1, wc.duration / 2)).catch(() => null);
+              const poster = await engine!.posterWebCodecs(item.file, Math.min(1, wc.duration / 2)).catch(() => null);
               if (poster) update(item.id, (v) => ({ ...v, poster: URL.createObjectURL(poster) }));
             }
             return;
           }
           update(item.id, (v) => ({ ...v, statusText: 'video.ffmpegLoading' }));
           try {
-            const info = await probeFFmpeg(item.file);
+            const ff = await loadFF();
+            const info = await ff.probeFFmpeg(item.file);
             update(item.id, (v) => ({
               ...v,
               duration: info.duration,
               width: info.width,
               height: info.height,
+              fps: info.fps,
               status: 'ready',
               statusText: undefined,
               settings: { ...defaultSettings(info.duration), engine: 'ffmpeg' },
             }));
             if (playable) return;
-            const poster = await posterFFmpeg(item.file, Math.min(1, info.duration / 2)).catch(() => null);
+            const poster = await ff.posterFFmpeg(item.file, Math.min(1, info.duration / 2)).catch(() => null);
             if (poster) update(item.id, (v) => ({ ...v, poster: URL.createObjectURL(poster) }));
           } catch (e) {
             update(item.id, (v) => ({ ...v, status: 'error', statusText: 'video.readError', lastError: (e as Error).message }));
@@ -132,6 +174,16 @@ export default function App() {
     },
     [update],
   );
+
+  // Kurulu uygulamada "Birlikte aç → Stillcut" ile gelen videolar.
+  useEffect(() => {
+    const lq = (window as unknown as { launchQueue?: LaunchQueue }).launchQueue;
+    lq?.setConsumer(async (params) => {
+      const files = await Promise.all((params.files ?? []).map((h) => h.getFile()));
+      const videos = videoFilesFrom(files);
+      if (videos.length) addFiles(videos);
+    });
+  }, [addFiles]);
 
   const dropFrames = useCallback(
     async (frames: Frame[]) => {
@@ -186,18 +238,7 @@ export default function App() {
         const index = i + 1;
         const storeKey = `${id}_${jobKey}_${index}.${EXT[fmt]}`;
         await store.put(storeKey, f.blob);
-        const frame: Frame = {
-          id: uid(),
-          index,
-          time: f.time,
-          fileName: `${v.folder}_${index}.${EXT[fmt]}`,
-          storeKey,
-          thumbUrl: URL.createObjectURL(f.thumb),
-          size: f.blob.size,
-          width: f.width,
-          height: f.height,
-          selected: false,
-        };
+        const frame = frameFrom(v, f, index, storeKey);
         update(id, (x) => ({
           ...x,
           frames: [...x.frames, frame],
@@ -206,8 +247,8 @@ export default function App() {
       };
 
       try {
-        if (useFF) await extractFFmpeg(v.file, plan.times, fmt, sink, ac.signal);
-        else await extractWebCodecs(v.file, plan.times, fmt, sink, ac.signal);
+        if (useFF) await (await loadFF()).extractFFmpeg(v.file, plan.times, fmt, sink, ac.signal);
+        else await (await loadWC()).extractWebCodecs(v.file, plan.times, fmt, sink, ac.signal);
       } catch (e) {
         if (!ac.signal.aborted) {
           console.error(e);
@@ -222,6 +263,40 @@ export default function App() {
   );
 
   const stopJob = useCallback((id: string) => aborts.current.get(id)?.abort(), []);
+
+  /** Önizlemede durulan anı tek kare olarak, tam kalitede galeriye ekler. */
+  const grabFrame = useCallback(
+    async (id: string, time: number) => {
+      const v = videosRef.current.find((x) => x.id === id);
+      if (!v || !store || v.job) return;
+      const at = Math.round(Math.min(Math.max(0, time), Math.max(0, v.duration - 0.001)) * 1000) / 1000;
+      if (v.frames.some((f) => Math.abs(f.time - at) < 0.0005)) return;
+      const useFF = v.settings.engine === 'ffmpeg' || !v.nativeOk;
+      let got = null as ExtractedFrame | null;
+      const sink: FrameSink = async (f) => {
+        got = f;
+      };
+      try {
+        const signal = new AbortController().signal;
+        if (useFF) await (await loadFF()).extractFFmpeg(v.file, [at], v.settings.format, sink, signal);
+        else await (await loadWC()).extractWebCodecs(v.file, [at], v.settings.format, sink, signal);
+      } catch (e) {
+        console.error(e);
+        update(id, (x) => ({ ...x, lastError: errorText(t, e) }));
+        return;
+      }
+      if (!got) return;
+      const cur = videosRef.current.find((x) => x.id === id);
+      if (!cur) return;
+      // Numara, mevcut karelerin en büyüğünün bir fazlası: numaralar karelere bağlı kalır.
+      const index = cur.frames.reduce((m, f) => Math.max(m, f.index), 0) + 1;
+      const storeKey = `${id}_grab_${uid().slice(0, 8)}.${EXT[cur.settings.format]}`;
+      await store.put(storeKey, got.blob);
+      const frame = frameFrom(cur, got, index, storeKey);
+      update(id, (x) => ({ ...x, lastError: undefined, frames: [...x.frames, frame].sort((a, b) => a.time - b.time) }));
+    },
+    [store, update, t],
+  );
 
   // Videolar sayfanın herhangi bir yerine bırakılabilir.
   const onDragOver = (e: DragEvent) => {
@@ -290,6 +365,12 @@ export default function App() {
           </span>
         </div>
 
+        {install && (
+          <button className="tab-add install" onClick={install} title={t('app.installTitle')}>
+            <IconInstall size={16} /> {t('app.install')}
+          </button>
+        )}
+
         <div className="lang" role="group" aria-label={t('lang.switch')}>
           {(['tr', 'en'] as const).map((l) => (
             <button key={l} className={lang === l ? 'is-on' : ''} aria-pressed={lang === l} onClick={() => setLang(l)}>
@@ -310,6 +391,7 @@ export default function App() {
             onSettings={(fn) => update(active.id, (v) => ({ ...v, settings: fn(v.settings) }))}
             onStart={() => startJob(active.id)}
             onStop={() => stopJob(active.id)}
+            onGrab={(time) => grabFrame(active.id, time)}
           />
           {store && (
             <Gallery
@@ -317,6 +399,7 @@ export default function App() {
               video={active}
               store={store}
               onFrames={(fn) => update(active.id, (v) => ({ ...v, frames: fn(v.frames) }))}
+              onCull={(cull) => update(active.id, (v) => ({ ...v, cull }))}
               onDropFrames={dropFrames}
             />
           )}

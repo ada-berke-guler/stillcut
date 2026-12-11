@@ -1,5 +1,3 @@
-import { Zip, ZipPassThrough } from 'fflate';
-
 export interface SaveItem {
   name: string;
   size: number;
@@ -42,6 +40,8 @@ export async function saveToFolder(folder: string, items: SaveItem[], onProgress
 const PART_LIMIT = 1.8 * 1024 ** 3;
 
 async function buildZip(folder: string, items: SaveItem[], tick: () => void): Promise<Blob> {
+  // ZIP kütüphanesi yalnızca gerektiğinde yüklenir.
+  const { Zip, ZipPassThrough } = await import('fflate');
   const parts: Uint8Array[] = [];
   let resolveDone!: () => void;
   let rejectDone!: (e: unknown) => void;

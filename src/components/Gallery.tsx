@@ -1,11 +1,12 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { errorText, useI18n } from '../i18n';
+import { findBlurry, findSimilar } from '../lib/analysis';
 import { canPickFolder, downloadBlob, downloadZip, saveToFolder, type SaveItem } from '../lib/download';
 import type { FrameStore } from '../lib/store';
 import { formatBytes, formatTime } from '../lib/time';
-import type { Frame, VideoItem } from '../lib/types';
+import type { Cull, Frame, VideoItem } from '../lib/types';
 import { GreaseLoop } from './GreaseLoop';
-import { IconDownload, IconExpand, IconFolder, IconTrash, IconZip } from './Icons';
+import { IconDownload, IconExpand, IconFolder, IconSheet, IconTrash, IconZip } from './Icons';
 import Lightbox from './Lightbox';
 
 interface Props {
@@ -13,6 +14,7 @@ interface Props {
   store: FrameStore;
   onFrames: (fn: (f: Frame[]) => Frame[]) => void;
   onDropFrames: (f: Frame[]) => Promise<void>;
+  onCull: (c: Cull) => void;
 }
 
 /** Bir şeritteki kare sayısı: alanın genişliğine göre (en dar kare ~200px). */
@@ -33,9 +35,23 @@ function usePerStrip(ref: React.RefObject<HTMLElement | null>) {
 
 type Status = { text: string; kind: 'progress' | 'ok' | 'error' } | null;
 
-export default function Gallery({ video, store, onFrames, onDropFrames }: Props) {
+export default function Gallery({ video, store, onFrames, onDropFrames, onCull }: Props) {
   const { t, lang } = useI18n();
-  const frames = video.frames;
+  const all = video.frames;
+  const cull = video.cull;
+
+  // Ayıklama: bulanık kareler videonun kendi ortancasına göre, benzerler bir önceki
+  // tutulan kareye göre bulunur. Gizlenen kareler görünmez, seçilemez ve kaydedilmez.
+  const blurry = useMemo(() => findBlurry(all), [all]);
+  const similar = useMemo(() => findSimilar(cull.blurry ? all.filter((f) => !blurry.has(f.id)) : all), [all, blurry, cull.blurry]);
+  const frames = useMemo(
+    () => (cull.blurry || cull.similar ? all.filter((f) => !(cull.blurry && blurry.has(f.id)) && !(cull.similar && similar.has(f.id))) : all),
+    [all, blurry, similar, cull.blurry, cull.similar],
+  );
+  const hiddenCount = all.length - frames.length;
+  const visibleRef = useRef(frames);
+  visibleRef.current = frames;
+
   const selected = frames.filter((f) => f.selected);
   const target = selected.length ? selected : frames;
   const [status, setStatus] = useState<Status>(null);
@@ -44,22 +60,22 @@ export default function Gallery({ video, store, onFrames, onDropFrames }: Props)
   const lastClicked = useRef<number | null>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   const perStrip = usePerStrip(sheetRef);
-  const totalSize = frames.reduce((a, f) => a + f.size, 0);
+  const totalSize = all.reduce((a, f) => a + f.size, 0);
 
+  // Shift ile aralık seçimi görünen kareler üzerinden yapılır (gizliler atlanır).
   const toggle = useCallback(
     (id: string, shift: boolean) => {
-      onFrames((fs) => {
-        const i = fs.findIndex((f) => f.id === id);
-        if (i < 0) return fs;
-        if (shift && lastClicked.current !== null) {
-          const [a, b] = [Math.min(lastClicked.current, i), Math.max(lastClicked.current, i)];
-          const on = !fs[i].selected;
-          lastClicked.current = i;
-          return fs.map((f, k) => (k >= a && k <= b ? { ...f, selected: on } : f));
-        }
-        lastClicked.current = i;
-        return fs.map((f) => (f.id === id ? { ...f, selected: !f.selected } : f));
-      });
+      const visible = visibleRef.current;
+      const i = visible.findIndex((f) => f.id === id);
+      if (i < 0) return;
+      const on = !visible[i].selected;
+      let ids = new Set([id]);
+      if (shift && lastClicked.current !== null) {
+        const [a, b] = [Math.min(lastClicked.current, i), Math.max(lastClicked.current, i)];
+        ids = new Set(visible.slice(a, b + 1).map((f) => f.id));
+      }
+      lastClicked.current = i;
+      onFrames((fs) => fs.map((f) => (ids.has(f.id) ? { ...f, selected: on } : f)));
     },
     [onFrames],
   );
@@ -78,14 +94,30 @@ export default function Gallery({ video, store, onFrames, onDropFrames }: Props)
     [frames, onFrames, onDropFrames],
   );
 
-  const run = async (kind: 'folder' | 'zip') => {
+  const run = async (kind: 'folder' | 'zip' | 'sheet') => {
     const items: SaveItem[] = target.map((f) => ({ name: f.fileName, size: f.size, getBlob: () => getBlob(f) }));
-    const progress = (d: number, total: number) =>
-      setStatus({ kind: 'progress', text: t(kind === 'folder' ? 'gal.saving' : 'gal.zipping', { d, t: total }) });
+    const progressKey = { folder: 'gal.saving', zip: 'gal.zipping', sheet: 'gal.sheeting' }[kind];
+    const progress = (d: number, total: number) => setStatus({ kind: 'progress', text: t(progressKey, { d, t: total }) });
     setSaving(true);
     progress(0, items.length);
     try {
-      if (kind === 'folder') {
+      if (kind === 'sheet') {
+        const { renderContactSheets } = await import('../lib/contactSheet');
+        const pages = await renderContactSheets(
+          target.map((f) => ({ index: f.index, time: f.time, getBlob: () => getBlob(f) })),
+          {
+            title: video.folder,
+            subtitle: `${video.file.name} · ${video.width}×${video.height} · ${t('tabs.frames', { n: target.length })}`,
+            aspect: video.width && video.height ? video.width / video.height : 16 / 9,
+          },
+          progress,
+        );
+        pages.forEach((b, i) => downloadBlob(b, pages.length > 1 ? `${video.folder}_kontak_${i + 1}.jpg` : `${video.folder}_kontak.jpg`));
+        setStatus({
+          kind: 'ok',
+          text: pages.length > 1 ? t('gal.sheetDonePages', { n: target.length, p: pages.length }) : t('gal.sheetDone', { n: target.length }),
+        });
+      } else if (kind === 'folder') {
         const where = await saveToFolder(video.folder, items, progress);
         setStatus({ kind: 'ok', text: t('gal.savedFolder', { n: items.length, where }) });
       } else {
@@ -120,13 +152,20 @@ export default function Gallery({ video, store, onFrames, onDropFrames }: Props)
             <span>{video.folder}</span>
           </h1>
           <p className="num">
-            {t('gal.count', { n: frames.length, size: formatBytes(totalSize, lang) })}
+            {t('gal.count', { n: all.length, size: formatBytes(totalSize, lang) })}
             {selected.length > 0 && <strong className="sel-count"> · {t('gal.selected', { n: selected.length })}</strong>}
           </p>
         </div>
-        {frames.length > 0 && (
+        {all.length > 0 && (
           <div className="sheet-actions">
-            <button className="btn" onClick={() => onFrames((fs) => fs.map((f) => ({ ...f, selected: true })))} disabled={selected.length === frames.length}>
+            <button
+              className="btn"
+              onClick={() => {
+                const ids = new Set(frames.map((f) => f.id));
+                onFrames((fs) => fs.map((f) => (ids.has(f.id) ? { ...f, selected: true } : f)));
+              }}
+              disabled={selected.length === frames.length}
+            >
               {t('gal.selectAll')}
             </button>
             {selected.length > 0 && (
@@ -141,20 +180,53 @@ export default function Gallery({ video, store, onFrames, onDropFrames }: Props)
             )}
             <span className="sep" aria-hidden="true" />
             {canPickFolder && (
-              <button className="btn btn-ink" disabled={busy} onClick={() => run('folder')} title={t('gal.saveFolderTitle', { folder: video.folder })}>
+              <button className="btn btn-ink" disabled={busy || !frames.length} onClick={() => run('folder')} title={t('gal.saveFolderTitle', { folder: video.folder })}>
                 <IconFolder size={16} /> {t('gal.saveFolder')}
               </button>
             )}
-            <button className={`btn ${canPickFolder ? '' : 'btn-ink'}`} disabled={busy} onClick={() => run('zip')}>
+            <button className={`btn ${canPickFolder ? '' : 'btn-ink'}`} disabled={busy || !frames.length} onClick={() => run('zip')}>
               <IconZip size={16} /> {t('gal.zip')}
+            </button>
+            <button className="btn" disabled={busy || !frames.length} onClick={() => run('sheet')} title={t('gal.sheetTitle')}>
+              <IconSheet size={16} /> {t('gal.sheet')}
             </button>
           </div>
         )}
       </div>
 
-      {frames.length > 0 && (
+      {all.length > 0 && (
+        <div className="cull" role="group" aria-labelledby="cull-label">
+          <span className="label" id="cull-label">
+            {t('gal.cull')}
+          </span>
+          <button
+            type="button"
+            className={`chip ${cull.blurry ? 'is-on' : ''}`}
+            aria-pressed={cull.blurry}
+            title={t('gal.hideBlurryTitle')}
+            onClick={() => onCull({ ...cull, blurry: !cull.blurry })}
+          >
+            {t('gal.hideBlurry')} <span className="num">· {blurry.size}</span>
+          </button>
+          <button
+            type="button"
+            className={`chip ${cull.similar ? 'is-on' : ''}`}
+            aria-pressed={cull.similar}
+            title={t('gal.hideSimilarTitle')}
+            onClick={() => onCull({ ...cull, similar: !cull.similar })}
+          >
+            {t('gal.hideSimilar')} <span className="num">· {similar.size}</span>
+          </button>
+          {hiddenCount > 0 && <span className="cull-note num">{t('gal.hidden', { n: hiddenCount })}</span>}
+        </div>
+      )}
+
+      {all.length > 0 && (
         <p className={`sheet-status ${status?.kind === 'error' ? 'is-error' : status?.kind === 'ok' ? 'is-ok' : ''}`} aria-live="polite">
-          {status?.text ?? (selected.length ? t('gal.scopeSel', { n: selected.length }) : `${t('gal.scopeAll', { n: frames.length })} ${t('gal.hint')}`)}
+          {status?.text ??
+            (selected.length
+              ? t('gal.scopeSel', { n: selected.length })
+              : `${t(hiddenCount ? 'gal.scopeVisible' : 'gal.scopeAll', { n: frames.length })} ${t('gal.hint')}`)}
         </p>
       )}
 
@@ -183,7 +255,7 @@ export default function Gallery({ video, store, onFrames, onDropFrames }: Props)
               </span>
             ))}
           </div>
-          <p>{t('gal.empty')}</p>
+          <p>{all.length ? t('gal.hidden', { n: hiddenCount }) : t('gal.empty')}</p>
         </div>
       )}
 

@@ -22,6 +22,17 @@ export function parseInterval(input: string): number | null {
   return n > 0 ? n : null;
 }
 
+/** En büyük kare sayısı: bunun üstü yazım hatası sayılır. */
+export const MAX_COUNT = 100_000;
+
+/** Pozitif tam sayı (kare sayısı) ayrıştırır. Boşluk ve binlik ayırıcıları yoksayar. */
+export function parseCount(input: string): number | null {
+  const s = input.trim().replace(/[\s.,]/g, '');
+  if (!/^\d+$/.test(s)) return null;
+  const n = Number(s);
+  return n >= 1 && n <= MAX_COUNT ? n : null;
+}
+
 /** Saniyeyi "1:23.5" / "1:02:03" biçiminde yazar. */
 export function formatTime(sec: number): string {
   const totalMs = Math.max(0, Math.round(sec * 1000));

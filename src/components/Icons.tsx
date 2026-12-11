@@ -89,3 +89,22 @@ export const IconShield = (p: P) => (
     <path d="M7.3 10l2 2 3.5-3.8" />
   </Svg>
 );
+/** Vizör köşeleri ve ortada kare: "bu kareyi al". */
+export const IconGrab = (p: P) => (
+  <Svg {...p}>
+    <path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4" />
+    <path d="M8 8h4v4H8z" />
+  </Svg>
+);
+/** Izgara: kontak baskı. */
+export const IconSheet = (p: P) => (
+  <Svg {...p}>
+    <path d="M3 4h14v12H3zM3 10h14M7.7 4v12M12.3 4v12" />
+  </Svg>
+);
+/** Ekrana inen ok: uygulamayı yükle. */
+export const IconInstall = (p: P) => (
+  <Svg {...p}>
+    <path d="M3 4h14v9H3zM7 17h6M10 6v5M7.5 8.5L10 11l2.5-2.5" />
+  </Svg>
+);

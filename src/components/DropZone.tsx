@@ -5,7 +5,7 @@ import { IconPlus, IconShield } from './Icons';
 const VIDEO_EXT = /\.(mp4|m4v|mov|webm|mkv|avi|wmv|flv|mpg|mpeg|ts|mts|m2ts|3gp|ogv|mxf|hevc|h264)$/i;
 const ACCEPT = 'video/*,.mkv,.avi,.mov,.wmv,.flv,.ts,.mts,.m2ts,.mxf';
 
-export function videoFilesFrom(list: FileList | null): File[] {
+export function videoFilesFrom(list: FileList | File[] | null): File[] {
   return [...(list ?? [])].filter((f) => f.type.startsWith('video/') || VIDEO_EXT.test(f.name));
 }
 

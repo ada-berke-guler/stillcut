@@ -1,3 +1,4 @@
+import { measure, type FrameMetrics } from './analysis';
 import { MIME, type Format } from './types';
 
 export type AnyCanvas = OffscreenCanvas | HTMLCanvasElement;
@@ -22,14 +23,19 @@ export function encodeCanvas(c: AnyCanvas, format: Format, quality?: number): Pr
 
 export const THUMB_WIDTH = 400;
 
-/** Galeri için küçük önizleme (JPEG). */
-export function makeThumb(source: CanvasImageSource, width: number, height: number): Promise<Blob> {
+export interface Thumb extends FrameMetrics {
+  blob: Blob;
+}
+
+/** Galeri için küçük önizleme (JPEG) ve ayıklama ölçümleri (netlik, parmak izi). */
+export async function makeThumb(source: CanvasImageSource, width: number, height: number): Promise<Thumb> {
   const tw = Math.min(THUMB_WIDTH, width);
   const th = Math.max(1, Math.round((height * tw) / width));
   const c = makeCanvas(tw, th);
-  const ctx = c.getContext('2d', { alpha: false }) as CanvasRenderingContext2D | null;
+  const ctx = c.getContext('2d', { alpha: false, willReadFrequently: true }) as CanvasRenderingContext2D | null;
   if (!ctx) throw new Error('err.canvas');
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(source, 0, 0, tw, th);
-  return encodeCanvas(c, 'jpeg', 0.82);
+  const metrics = measure(ctx.getImageData(0, 0, tw, th).data, tw, th);
+  return { blob: await encodeCanvas(c, 'jpeg', 0.82), ...metrics };
 }

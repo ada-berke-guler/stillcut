@@ -8,13 +8,17 @@ Videolarınızdan istediğiniz aralıklarla (saniyede bir, yarım saniyede bir, 
 
 ## Özellikler
 
-- **Kaç saniyede bir fotoğraf çekileceğini siz seçersiniz:** 0,25 sn, 0,5 sn, 1 sn, 5 sn ya da istediğiniz herhangi bir değer.
+- **Kaç saniyede bir fotoğraf çekileceğini siz seçersiniz:** 0,25 sn, 0,5 sn, 1 sn, 5 sn ya da istediğiniz herhangi bir değer. Ya da **toplam kare sayısı** verin (ör. 50): kareler videoya ya da her aralığa eşit dağıtılır.
 - **Videonun tamamı ya da belirli aralıklar:** Örneğin 0:30–1:00 arası saniyede bir, 2:10–2:20 arası çeyrek saniyede bir. Her aralığın kendi sıklığı olabilir. "şu an" düğmesi, videoda durdurduğunuz anı alır.
 - **En yüksek kalite:** Kareler doğrudan video dosyasından, orijinal çözünürlükte çözülür (ekran görüntüsü değildir). PNG kayıpsızdır. JPEG %100 kalitede ve renk alt örneklemesi olmadan (4:4:4) kaydedilir.
 - **Kesin kareler:** Her zaman damgası için tam olarak o anda ekranda görünen kare alınır.
 - **Geçici galeri:** Çıkarılan fotoğraflar uygulamadaki `videoadi_fotograflar` klasöründe durur. Büyütüp inceleyebilir, beğendiklerinizi seçebilirsiniz (Shift ile aralık seçimi).
 - **İndirme:** Chrome/Edge'de seçtiğiniz konuma doğrudan `videoadi_fotograflar` klasörü oluşturulur. Diğer tarayıcılarda ZIP olarak indirilir. Dosyalar `videoadi_fotograflar_1.png`, `videoadi_fotograflar_2.png`… diye adlandırılır.
+- **Tek kare alma:** Önizlemeyi durdurun, kare kare ilerleyin (düğmelerle ya da `,` ve `.` tuşlarıyla) ve "Bu kareyi al"a basın. O kare tam kalitede galeriye eklenir.
+- **Otomatik ayıklama (isteğe bağlı):** "Bulanıkları gizle", videonun geri kalanına göre belirgin biçimde bulanık kareleri gizler. "Benzerleri gizle", bir öncekiyle neredeyse aynı olan kareleri gizler: durağan bir sahnede tek kare kalır. Gizli kareler kaydedilmez.
+- **Kontak baskı:** Seçilen kareleri numaraları ve zamanlarıyla, film şeritleri üzerinde tek bir JPEG görselde birleştirir. Çok kare varsa sayfalara bölünür.
 - **Birden çok video:** Her video kendi klasörüne çıkarılır.
+- **Kurulabilir, çevrimdışı çalışır:** Chrome/Edge'de "Uygulamayı yükle" ile Stillcut'ı bilgisayarınıza kurabilirsiniz. İlk ziyaretten sonra internet olmadan da açılır (FFmpeg motoru da, bir kez kullanıldıysa). Kuruluyken videoları dosya gezgininden "Birlikte aç → Stillcut" ile açabilirsiniz.
 - **İki dil:** Türkçe ve İngilizce. Tarayıcı dilinize göre seçilir, uygulamadan değiştirilebilir.
 - MP4, MOV, WebM, MKV ve daha fazlası. Tarayıcının açamadığı formatlar (AVI, MPEG-2, ProRes…) yedek motorla işlenir.
 
@@ -44,9 +48,13 @@ Uygulama tamamen statik olduğu için Netlify, Cloudflare Pages ve GitHub Pages 
 ```bash
 npm install
 npm run dev       # geliştirme sunucusu: http://localhost:5173
+npm test          # birim testleri (Vitest)
 npm run build     # yayın için derleme: dist/
-npm run preview   # derlenmiş sürümü deneme
+npm run preview   # derlenmiş sürümü deneme (çevrimdışı çalışma yalnızca burada etkin, dev'de değil)
+npm run icons     # public/icons içindeki uygulama ikonlarını logo şekillerinden yeniden üretir
 ```
+
+Her push ve pull request'te testler ve derleme GitHub Actions'ta otomatik çalışır (`.github/workflows/ci.yml`).
 
 ## Tarayıcı desteği
 

@@ -8,13 +8,17 @@ A web app that extracts still frames from your videos at any interval you choose
 
 ## Features
 
-- **You choose how often a frame is taken:** 0.25 s, 0.5 s, 1 s, 5 s or any other value.
+- **You choose how often a frame is taken:** 0.25 s, 0.5 s, 1 s, 5 s or any other value. Or ask for a **total number of frames** (e.g. 50) and they are spread evenly across the video or each range.
 - **The whole video or specific ranges:** for example, one frame per second between 0:30 and 1:00, and four per second between 2:10 and 2:20. Each range can have its own interval. The "now" button takes the moment where you paused the video.
 - **Top quality:** frames are decoded straight from the video file at the original resolution (they are not screenshots). PNG is lossless. JPEG is saved at 100% quality without chroma subsampling (4:4:4).
 - **Exact frames:** for every timestamp you get the frame that is on screen at that exact moment.
 - **Temporary gallery:** extracted frames stay in the in-app `videoname_fotograflar` folder. You can open them full size and select the ones you like (Shift-click selects a range).
 - **Saving:** in Chrome/Edge, a `videoname_fotograflar` folder is created directly in the location you choose. Other browsers download a ZIP. Files are named `videoname_fotograflar_1.png`, `videoname_fotograflar_2.png`…
+- **Take a single frame:** pause the preview, step frame by frame (buttons or the `,` and `.` keys) and press "Take this frame" to add exactly that frame to the gallery at full quality.
+- **Cull automatically (optional):** "Hide blurry" hides frames that are clearly blurrier than the rest of the video. "Hide near-duplicates" hides frames that look almost the same as the one before, so a still scene keeps a single frame. Hidden frames are not saved.
+- **Contact sheet:** combine the selected frames, with their numbers and times, into one JPEG on film strips. Very large sets are split into pages.
 - **Multiple videos:** each video is extracted into its own folder.
+- **Installable and offline:** in Chrome/Edge, "Install app" adds Stillcut to your computer. After the first visit the app opens without an internet connection (the FFmpeg engine too, once it has been used). When installed, you can open videos with Stillcut from your file manager.
 - **Two languages:** Turkish and English, picked from your browser language and switchable in the app.
 - MP4, MOV, WebM, MKV and more. Formats the browser cannot open (AVI, MPEG-2, ProRes…) are handled by a fallback engine.
 
@@ -44,9 +48,13 @@ Requires [Node.js](https://nodejs.org) 22 or later.
 ```bash
 npm install
 npm run dev       # development server: http://localhost:5173
+npm test          # unit tests (Vitest)
 npm run build     # production build: dist/
-npm run preview   # try the production build
+npm run preview   # try the production build (offline support only works here, not in dev)
+npm run icons     # regenerate the app icons in public/icons from the logo shapes
 ```
+
+Every push and pull request runs the tests and the build on GitHub Actions (`.github/workflows/ci.yml`).
 
 ## Browser support
 

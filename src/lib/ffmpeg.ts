@@ -63,6 +63,7 @@ export interface FFInfo {
   matrix: string;
   /** Kapsayıcının başlangıç zamanı (ör. MPEG-TS'de genelde 0 değildir). */
   start: number;
+  fps: number;
 }
 
 const MATRIX: Record<string, string> = {
@@ -98,7 +99,8 @@ async function readInfo(ff: FFmpeg, input: string): Promise<FFInfo> {
   const tag = /\b(bt709|bt470bg|smpte170m|bt2020nc|bt2020c|smpte240m|fcc)\b/.exec(stream)?.[1];
   const matrix = tag ? MATRIX[tag] : Math.min(width, height) >= 720 ? 'bt709' : 'bt601';
   const start = Number(/Duration:[^\n]*start:\s*(-?\d+(?:\.\d+)?)/.exec(log)?.[1] ?? 0);
-  return { duration: Number(d[1]) * 3600 + Number(d[2]) * 60 + Number(d[3]), width, height, matrix, start };
+  const fps = Number(/(\d+(?:\.\d+)?) fps/.exec(stream)?.[1] ?? 0) || 30;
+  return { duration: Number(d[1]) * 3600 + Number(d[2]) * 60 + Number(d[3]), width, height, matrix, start, fps };
 }
 
 export function probeFFmpeg(file: File): Promise<FFInfo> {
@@ -185,9 +187,12 @@ export function extractFFmpeg(
             const blob = new Blob([data as BlobPart], { type: MIME[format] });
             const bitmap = await createImageBitmap(blob);
             try {
-              const thumb = await makeThumb(bitmap, bitmap.width, bitmap.height);
+              const th = await makeThumb(bitmap, bitmap.width, bitmap.height);
               const i = c.idx[k];
-              await sink({ time: times[i], blob, thumb, width: bitmap.width, height: bitmap.height }, i);
+              await sink(
+                { time: times[i], blob, thumb: th.blob, sharpness: th.sharpness, sig: th.sig, width: bitmap.width, height: bitmap.height },
+                i,
+              );
             } finally {
               bitmap.close();
             }
