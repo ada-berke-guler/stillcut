@@ -1,0 +1,8 @@
+node_modules
+dist
+.vercel
+*.local
+*.tsbuildinfo
+.claude/settings.local.json
+.impeccable/
+.claude/
